@@ -1,0 +1,58 @@
+name: Build model API image
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: # run by hand after registering a new model version on DagsHub
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE: ghcr.io/ali-rhayem/mlflow-with-dagshub
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build the image (fetches the latest model from DagsHub through MLflow)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: |
+            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:${{ github.sha }}
+          build-args: |
+            MODEL_REFRESH=${{ github.run_id }}-${{ github.run_attempt }}
+          secrets: |
+            dagshub_token=${{ secrets.DAGSHUB_TOKEN }}
+
+      - name: Smoke test POST /predict
+        run: |
+          docker run -d --name api -p 8000:8000 "$IMAGE:latest"
+          for attempt in $(seq 1 30); do
+            curl -s -o /dev/null -X POST http://localhost:8000/predict \
+              -H 'Content-Type: application/json' -d '{"inputs": []}' && break
+            sleep 2
+          done
+          python3 -c "import json; print(json.dumps({'inputs': [[0.0] * 64]}))" > request.json
+          curl -s --fail-with-body -X POST http://localhost:8000/predict \
+            -H 'Content-Type: application/json' -d @request.json | tee response.json
+          python3 -c "import json; r = json.load(open('response.json')); assert len(r['predictions']) == 1, r"
+
+      - name: Container logs
+        if: always()
+        run: docker logs api || true
+
+      - name: Push the image to GitHub Container Registry
+        if: github.ref == 'refs/heads/main'
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push "$IMAGE:latest"
+          docker push "$IMAGE:${{ github.sha }}"

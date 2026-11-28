@@ -1,0 +1,12 @@
+.git
+.github
+.venv
+.dvc
+.dvcignore
+data
+mlruns
+model
+*.ipynb
+.ipynb_checkpoints
+sample_request.json
+__pycache__

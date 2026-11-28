@@ -3,3 +3,5 @@ __MACOSX/
 mlruns/
 .ipynb_checkpoints/
 sample_request.json
+model/
+__pycache__/
